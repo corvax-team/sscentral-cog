@@ -12,6 +12,7 @@ MAX_NOTE_LENGTH = 2048
 MAX_MINUTES = 366 * 24 * 60
 MAX_REMOVE_IDS = 20
 LIST_LIMIT = 20
+RECENT_LIMIT = 200
 UNITS = {
     "m": ("MINUTE", 1, ("минуту", "минуты", "минут")),
     "h": ("HOUR", 60, ("час", "часа", "часов")),
@@ -76,6 +77,26 @@ class BanDb:
                 "AND (expiration_time IS NULL OR expiration_time > NOW()) "
                 "ORDER BY id DESC LIMIT %s",
                 (target, LIST_LIMIT),
+            )
+            return await cur.fetchall()
+
+    async def active_ckeys(self, prefix, limit):
+        async with self.admindb.cursor() as cur:
+            await cur.execute(
+                "SELECT DISTINCT ckey FROM ban WHERE ckey LIKE %s AND unbanned_datetime IS NULL "
+                "AND (expiration_time IS NULL OR expiration_time > NOW()) ORDER BY ckey LIMIT %s",
+                (prefix + "%", limit),
+            )
+            return [row["ckey"] for row in await cur.fetchall()]
+
+    async def recent_active(self, limit=RECENT_LIMIT):
+        async with self.admindb.cursor() as cur:
+            await cur.execute(
+                "SELECT id, ckey, role, bantime, expiration_time, a_ckey, reason FROM ban "
+                "WHERE unbanned_datetime IS NULL AND applies_to_admins = 0 "
+                "AND (expiration_time IS NULL OR expiration_time > NOW()) "
+                "ORDER BY id DESC LIMIT %s",
+                (limit,),
             )
             return await cur.fetchall()
 

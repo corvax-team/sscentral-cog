@@ -71,6 +71,10 @@ class GameDb:
             (ckey,),
         )
 
+    async def ckeys_starting(self, prefix, limit):
+        rows = await self._rows("SELECT ckey FROM player WHERE ckey LIKE %s ORDER BY ckey LIMIT %s", (prefix + "%", limit))
+        return [row["ckey"] for row in rows]
+
     async def _rows(self, sql, params):
         async with self.pool.acquire() as conn:
             async with conn.cursor(aiomysql.DictCursor) as cur:

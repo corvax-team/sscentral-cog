@@ -14,7 +14,8 @@ class Store:
     def __init__(self, cog):
         self.config = Config.get_conf(cog, identifier=CONFIG_ID, force_registration=True)
         self.config.register_global(
-            players={}, whitelist=[], whitelist_bans=[], donates=[], bans=[], next_id=1, ban_roles=[]
+            players={}, whitelist=[], whitelist_bans=[], donates=[], bans=[], next_id=1, ban_roles=[],
+            slash_hash="",
         )
 
     async def player_by_ckey(self, ckey):

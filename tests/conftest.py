@@ -3,6 +3,7 @@ import sys
 import types
 
 root = pathlib.Path(__file__).resolve().parent.parent
-package = types.ModuleType("sscentral")
-package.__path__ = [str(root / "sscentral")]
-sys.modules["sscentral"] = package
+for name in ("sscentral", "ss13status"):
+    package = types.ModuleType(name)
+    package.__path__ = [str(root / name)]
+    sys.modules[name] = package

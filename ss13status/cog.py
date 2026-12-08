@@ -6,14 +6,16 @@ from dataclasses import dataclass
 
 import discord
 from discord.ext import tasks
-from redbot.core import Config, commands
+from redbot.core import Config, app_commands, commands
 
 from .byond import topic
+from .guildsync import start_guild_sync
 
 log = logging.getLogger("red.ss13status")
 
 CONFIG_ID = 0x55135747
 UPDATE_SECONDS = 60
+MAX_EMBEDS = 10
 
 
 @dataclass
@@ -28,6 +30,7 @@ class Server:
 class Settings:
     host: str
     channel_id: int
+    guild_id: int
     servers: list
 
     @classmethod
@@ -35,6 +38,7 @@ class Settings:
         return cls(
             host=os.environ.get("SS13STATUS_HOST", "127.0.0.1"),
             channel_id=int(os.environ.get("SS13STATUS_CHANNEL", "0")),
+            guild_id=int(os.environ.get("SSCENTRAL_GUILD_ID") or "0"),
             servers=_servers_from_env(),
         )
 
@@ -59,21 +63,29 @@ class StatusCard(commands.Cog):
         self.bot = bot
         self.settings = Settings.from_env()
         self.config = Config.get_conf(self, identifier=CONFIG_ID, force_registration=True)
-        self.config.register_global(message_id=0, message_ids={})
+        self.config.register_global(message_id=0, message_ids={}, slash_hash="")
         self.messages = {}
+        self.sync_task = None
 
     async def cog_load(self):
         self.refresh.start()
 
+    def start_sync(self):
+        self.sync_task = start_guild_sync(self.bot, self.settings.guild_id, self.config.slash_hash)
+
     async def cog_unload(self):
         self.refresh.cancel()
+        if self.sync_task:
+            self.sync_task.cancel()
 
-    @commands.command()
-    async def status(self, ctx):
+    @app_commands.command()
+    async def status(self, interaction: discord.Interaction):
         """Состояние серверов"""
-        for server in self.settings.servers:
-            embed, _ = await self._build_embed(server)
-            await ctx.send(embed=embed)
+        await interaction.response.defer(thinking=True)
+        built = await asyncio.gather(*(self._build_embed(server) for server in self.settings.servers))
+        embeds = [embed for embed, _ in built]
+        for start in range(0, len(embeds), MAX_EMBEDS):
+            await interaction.followup.send(embeds=embeds[start : start + MAX_EMBEDS])
 
     @tasks.loop(seconds=UPDATE_SECONDS)
     async def refresh(self):
