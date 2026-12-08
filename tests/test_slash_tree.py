@@ -70,7 +70,7 @@ def test_central_structure():
     payload = SSCentral.central.to_dict(tree)
     assert payload["name"] == "central"
     assert payload["dm_permission"] is False
-    assert int(payload["default_member_permissions"]) == discord.Permissions(manage_guild=True).value
+    assert payload["default_member_permissions"] is None
     found = {path: {name: (o["type"], o["required"], o.get("autocomplete", False)) for name, o in options.items()}
              for path, options in leaves(payload)}
     assert found == EXPECTED

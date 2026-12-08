@@ -65,7 +65,7 @@ Refusals and errors are only shown to the caller. Results of changes are posted 
 
 ### Who can use them
 
-`/central` is registered with the Manage Server default permission, so Discord only shows it to members who have it. On top of that the bot checks every call the way the text commands did: bot owner, a member with a Red admin role or a member with Manage Server. Red admins without Manage Server do not see the command until it is allowed for their role in Server Settings, Integrations. `/central tier set` and `/central tier clear` are bot owner only. Game rights are checked as before, see below.
+`/central` is visible to every member of the guild and the bot checks every call: bot owner, a member with a Red admin role, a member with Manage Server, or a member whose linked ckey has a game rank with ADMIN. Everyone else gets a refusal. To hide the command from players, turn it off for @everyone and on for the admin roles in Server Settings, Integrations; that only changes what Discord shows. `/central tier set` and `/central tier clear` are bot owner only. Game rights are checked as before, see below.
 
 ### Registration
 

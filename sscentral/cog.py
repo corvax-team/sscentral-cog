@@ -12,7 +12,7 @@ import discord
 from aiohttp import web
 from redbot.core import app_commands, commands
 
-from .admins import AdminDb, Refused, is_known_rank
+from .admins import R_ADMIN, AdminDb, Refused, is_known_rank
 from .api import Api
 from .bans import (
     MAX_REMOVE_IDS, SERVER_ROLE, BanDb, ban_line, failure_text, match_roles, parse_term, plural, sync_text,
@@ -32,7 +32,7 @@ from .tickets import TicketRelay
 log = logging.getLogger("red.sscentral")
 
 APPLY_NOTE = "В игре применится в следующем раунде или после Reload Admins"
-NOT_STAFF = "Команда доступна владельцу бота, админам бота и участникам с правом управлять сервером"
+NOT_STAFF = "Команда для администрации: нужен привязанный к Discord ckey с правом ADMIN в игре"
 OWNER_ONLY = "Тиры меняет только владелец бота"
 NO_MENTIONS = discord.AllowedMentions.none()
 PUBLIC_DEFER = "sscentral_public_defer"
@@ -82,7 +82,6 @@ class SSCentral(commands.Cog):
         name="central",
         description="Управление SS Central",
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
     )
     whitelist = app_commands.Group(name="whitelist", description="Вайтлист", parent=central)
     tier = app_commands.Group(name="tier", description="Тиры подписки", parent=central)
@@ -602,7 +601,19 @@ class SSCentral(commands.Cog):
             return True
         if not isinstance(user, discord.Member):
             return False
-        return interaction.permissions.manage_guild or await self.bot.is_admin(user)
+        if interaction.permissions.manage_guild or await self.bot.is_admin(user):
+            return True
+        return await self.lookups.get(("staff", user.id), lambda: self._is_game_admin(user))
+
+    async def _is_game_admin(self, member):
+        ckey = await self._linked_ckey(member)
+        if not ckey or not self.admindb.pool:
+            return False
+        try:
+            return bool(await self.admindb.rights_of(ckey) & R_ADMIN)
+        except Exception:
+            log.warning("game admin check failed", exc_info=True)
+            return False
 
     async def _refuse(self, interaction, text):
         await self._reply(interaction, text, private=True)

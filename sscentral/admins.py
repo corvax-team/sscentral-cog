@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 import aiomysql
 
+R_ADMIN = 1 << 1
 R_BAN = 1 << 2
 R_PERMISSIONS = 1 << 7
 R_DBRANKS = 1 << 14
@@ -47,6 +48,13 @@ class AdminDb:
         async with self.cursor() as cur:
             await cur.execute("SELECT `rank`, flags, exclude_flags, can_edit_flags FROM admin_ranks ORDER BY `rank`")
             return {row["rank"]: row for row in await cur.fetchall()}
+
+    async def rights_of(self, ckey):
+        ranks = await self.ranks()
+        async with self.cursor() as cur:
+            await cur.execute("SELECT `rank` FROM admin WHERE ckey = %s", (ckey,))
+            row = await cur.fetchone()
+        return combined_flags(row["rank"], ranks)[0] if row else 0
 
     async def set_rank(self, editor, target, wanted):
         ranks = await self.ranks()
