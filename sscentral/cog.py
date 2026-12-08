@@ -13,8 +13,13 @@ from redbot.core import commands
 
 from .admins import AdminDb, Refused, is_known_rank
 from .api import Api
+from .bans import (
+    MAX_REMOVE_IDS, SERVER_ROLE, BanDb, ban_line, failure_text, match_roles, parse_term, plural, sync_text,
+    term_text,
+)
 from .dbfeed import DbFeed
 from .gamedb import GameDb
+from .gametopic import GameServer, TopicError
 from .store import LinkConflict, Store, canonical_ckey
 from .tickets import TicketRelay
 
@@ -66,6 +71,8 @@ class SSCentral(commands.Cog):
         self.tickets = TicketRelay(bot, self.settings.tickets_channel_id)
         self.gamedb = GameDb()
         self.admindb = AdminDb()
+        self.game = GameServer()
+        self.bandb = BanDb(self.admindb, self.game.port)
         self.session = None
         self.runner = None
         self.feed_tasks = []
@@ -281,13 +288,14 @@ class SSCentral(commands.Cog):
         if not await self._admindb_ready(ctx):
             return
         ckey = canonical_ckey(ckey)
+        editor = await self._linked_ckey(ctx.author)
         try:
-            old_rank, new_rank = await self.admindb.set_rank(await self._linked_ckey(ctx.author), ckey, rank)
+            old_rank, new_rank = await self.admindb.set_rank(editor, ckey, rank)
         except Refused as refusal:
             await ctx.send(str(refusal))
             return
         change = f"ранг сменён с {old_rank} на {new_rank}" if old_rank else f"выдан ранг {new_rank}"
-        await ctx.send(f"`{ckey}`: {change}. {APPLY_NOTE}")
+        await ctx.send(f"`{ckey}`: {change}. {await self._admins_applied_note(editor)}")
 
     @admin_group.command(name="remove")
     async def admin_remove(self, ctx, ckey: str):
@@ -295,12 +303,55 @@ class SSCentral(commands.Cog):
         if not await self._admindb_ready(ctx):
             return
         ckey = canonical_ckey(ckey)
+        editor = await self._linked_ckey(ctx.author)
         try:
-            old_rank = await self.admindb.remove(await self._linked_ckey(ctx.author), ckey)
+            old_rank = await self.admindb.remove(editor, ckey)
         except Refused as refusal:
             await ctx.send(str(refusal))
             return
-        await ctx.send(f"`{ckey}` убран из администрации, был {old_rank}. {APPLY_NOTE}")
+        await ctx.send(f"`{ckey}` убран из администрации, был {old_rank}. {await self._admins_applied_note(editor)}")
+
+    @central.group(name="ban")
+    async def ban_group(self, ctx):
+        """Баны игроков"""
+
+    @ban_group.command(name="add")
+    async def ban_add(self, ctx, ckey: str, time: str, *, reason: str):
+        """Забанить на сервере, срок 30m, 12h, 3d, 2w или perma"""
+        await self._place_ban(ctx, ckey, time, None, reason)
+
+    @ban_group.command(name="job")
+    async def ban_job(self, ctx, ckey: str, time: str, roles: str, *, reason: str):
+        """Забанить в ролях, роли через запятую, с пробелами в кавычках"""
+        await self._place_ban(ctx, ckey, time, roles, reason)
+
+    @ban_group.command(name="remove")
+    async def ban_remove(self, ctx, ids: commands.Greedy[int]):
+        """Снять баны по id"""
+        if not await self._admindb_ready(ctx):
+            return
+        ids = list(dict.fromkeys(ids))
+        if not ids or any(i <= 0 for i in ids) or len(ids) > MAX_REMOVE_IDS:
+            await self._say(ctx, f"Укажите от 1 до {MAX_REMOVE_IDS} id банов, например: ban remove 12 13")
+            return
+        editor = await self._linked_ckey(ctx.author)
+        try:
+            lifted = await self.bandb.remove(editor, ids, await self.game.round_id())
+        except Refused as refusal:
+            await self._say(ctx, str(refusal))
+            return
+        names = ", ".join(f"#{row['id']} `{row['ckey']}` ({row['role'] or SERVER_ROLE})" for row in lifted)
+        outcome = await self._ban_outcome([row["id"] for row in lifted], editor, "Снятие")
+        await self._say(ctx, f"Сняты баны: {names}. {outcome}")
+
+    @ban_group.command(name="list")
+    async def ban_list(self, ctx, ckey: str):
+        """Активные баны игрока"""
+        if not await self._admindb_ready(ctx):
+            return
+        ckey = canonical_ckey(ckey)
+        rows = await self.bandb.active(ckey)
+        await self._say(ctx, _listing(f"Активные баны {ckey}", [ban_line(row) for row in rows]))
 
     async def _admindb_ready(self, ctx):
         if self.admindb.pool:
@@ -311,6 +362,53 @@ class SSCentral(commands.Cog):
     async def _linked_ckey(self, member):
         player = await self.store.player_by_discord(member.id)
         return player["ckey"] if player else None
+
+    async def _place_ban(self, ctx, ckey, time, roles, reason):
+        if not await self._admindb_ready(ctx):
+            return
+        ckey = canonical_ckey(ckey)
+        editor = await self._linked_ckey(ctx.author)
+        try:
+            term = parse_term(time)
+            names = [SERVER_ROLE] if roles is None else match_roles(roles, await self._known_roles())
+            ids = await self.bandb.add(editor, ckey, names, term, reason, await self.game.round_id())
+        except Refused as refusal:
+            await self._say(ctx, str(refusal))
+            return
+        where = "на сервере" if roles is None else "в ролях " + ", ".join(names)
+        numbers = ", ".join(f"#{i}" for i in ids)
+        label = "Бан" if len(ids) == 1 else "Баны"
+        outcome = await self._ban_outcome(ids, editor, "Бан")
+        await self._say(ctx, f"`{ckey}` забанен {where} {term_text(term)}. {label} {numbers}. {outcome}")
+
+    async def _known_roles(self):
+        try:
+            roles = await self.game.ban_roles()
+        except TopicError:
+            roles = await self.store.ban_roles()
+            if not roles:
+                raise Refused("Список ролей игры недоступен: сервер не ответил, а сохранённого списка ещё нет") from None
+            return roles
+        await self.store.set_ban_roles(roles)
+        return roles
+
+    async def _ban_outcome(self, ids, editor, effect):
+        try:
+            return sync_text(await self.game.sync_bans(ids, editor))
+        except TopicError as error:
+            log.warning("ban sync failed: %s", error.kind)
+            return failure_text(error.kind, error.detail, effect)
+
+    async def _admins_applied_note(self, editor):
+        try:
+            await self.game.reload_admins(editor)
+        except TopicError as error:
+            log.warning("admin reload failed: %s", error.kind)
+            return APPLY_NOTE
+        return "Применено в игре"
+
+    async def _say(self, ctx, text):
+        await ctx.send(text, allowed_mentions=discord.AllowedMentions.none())
 
     async def _gamedb_ready(self, ctx):
         if self.gamedb.pool:
@@ -432,22 +530,12 @@ def _moscow(iso):
 def _hours_text(hours):
     hours = float(hours)
     if hours < 24:
-        return _plural(round(hours), "час", "часа", "часов")
-    return _plural(round(hours / 24), "день", "дня", "дней")
+        return plural(round(hours), "час", "часа", "часов")
+    return plural(round(hours / 24), "день", "дня", "дней")
 
 
 def _severity(value):
     return {"high": "серьёзная", "medium": "средняя", "minor": "мелкая"}.get(value, value)
-
-
-def _plural(n, one, few, many):
-    if n % 10 == 1 and n % 100 != 11:
-        word = one
-    elif 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
-        word = few
-    else:
-        word = many
-    return f"{n} {word}"
 
 
 def _roles_block(playtime, limit=12):

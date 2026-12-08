@@ -14,7 +14,7 @@ class Store:
     def __init__(self, cog):
         self.config = Config.get_conf(cog, identifier=CONFIG_ID, force_registration=True)
         self.config.register_global(
-            players={}, whitelist=[], whitelist_bans=[], donates=[], bans=[], next_id=1
+            players={}, whitelist=[], whitelist_bans=[], donates=[], bans=[], next_id=1, ban_roles=[]
         )
 
     async def player_by_ckey(self, ckey):
@@ -27,6 +27,12 @@ class Store:
             if player["discord_id"] == str(discord_id):
                 return player
         return None
+
+    async def ban_roles(self):
+        return await self.config.ban_roles()
+
+    async def set_ban_roles(self, roles):
+        await self.config.ban_roles.set(roles)
 
     async def link(self, ckey, discord_id):
         discord_id = str(discord_id)
