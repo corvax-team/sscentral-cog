@@ -11,6 +11,7 @@ import discord
 from aiohttp import web
 from redbot.core import commands
 
+from .admins import AdminDb, Refused, is_known_rank
 from .api import Api
 from .dbfeed import DbFeed
 from .gamedb import GameDb
@@ -18,6 +19,8 @@ from .store import LinkConflict, Store, canonical_ckey
 from .tickets import TicketRelay
 
 log = logging.getLogger("red.sscentral")
+
+APPLY_NOTE = "В игре применится в следующем раунде или после Reload Admins"
 
 
 @dataclass
@@ -62,6 +65,7 @@ class SSCentral(commands.Cog):
         self.store = Store(self)
         self.tickets = TicketRelay(bot, self.settings.tickets_channel_id)
         self.gamedb = GameDb()
+        self.admindb = AdminDb()
         self.session = None
         self.runner = None
         self.feed_tasks = []
@@ -73,6 +77,7 @@ class SSCentral(commands.Cog):
         await self.runner.setup()
         await web.TCPSite(self.runner, "0.0.0.0", self.settings.port).start()
         await self.gamedb.connect()
+        await self.admindb.connect()
         if self.gamedb.pool:
             for feed in self.settings.db_feeds:
                 on_ticket = self.tickets.handle if feed.get("tickets", True) else None
@@ -87,6 +92,7 @@ class SSCentral(commands.Cog):
         if self.session:
             await self.session.close()
         await self.gamedb.close()
+        await self.admindb.close()
 
     @commands.group()
     @commands.guild_only()
@@ -247,6 +253,65 @@ class SSCentral(commands.Cog):
             lines.append(f"{row['ckey']}: {how}, последний раз {row['last_seen']:%d.%m.%Y}")
         await ctx.send(_listing(f"Возможные альты {ckey}", lines))
 
+    @central.group(name="admin")
+    async def admin_group(self, ctx):
+        """Администрация сервера"""
+
+    @admin_group.command(name="list")
+    async def admin_list(self, ctx):
+        """Администраторы и их ранги"""
+        if not await self._admindb_ready(ctx):
+            return
+        admins = await self.admindb.admins()
+        ranks = await self.admindb.ranks()
+        lines = [_admin_line(admin, ranks) for admin in admins]
+        await ctx.send(_listing("Администрация", lines))
+
+    @admin_group.command(name="ranks")
+    async def admin_ranks(self, ctx):
+        """Ранги, которые можно выдать"""
+        if not await self._admindb_ready(ctx):
+            return
+        ranks = await self.admindb.ranks()
+        await ctx.send(_listing("Ранги", sorted(ranks)))
+
+    @admin_group.command(name="set")
+    async def admin_set(self, ctx, ckey: str, *, rank: str):
+        """Выдать или сменить ранг, несколько рангов через +"""
+        if not await self._admindb_ready(ctx):
+            return
+        ckey = canonical_ckey(ckey)
+        try:
+            old_rank, new_rank = await self.admindb.set_rank(await self._linked_ckey(ctx.author), ckey, rank)
+        except Refused as refusal:
+            await ctx.send(str(refusal))
+            return
+        change = f"ранг сменён с {old_rank} на {new_rank}" if old_rank else f"выдан ранг {new_rank}"
+        await ctx.send(f"`{ckey}`: {change}. {APPLY_NOTE}")
+
+    @admin_group.command(name="remove")
+    async def admin_remove(self, ctx, ckey: str):
+        """Убрать из администрации"""
+        if not await self._admindb_ready(ctx):
+            return
+        ckey = canonical_ckey(ckey)
+        try:
+            old_rank = await self.admindb.remove(await self._linked_ckey(ctx.author), ckey)
+        except Refused as refusal:
+            await ctx.send(str(refusal))
+            return
+        await ctx.send(f"`{ckey}` убран из администрации, был {old_rank}. {APPLY_NOTE}")
+
+    async def _admindb_ready(self, ctx):
+        if self.admindb.pool:
+            return True
+        await ctx.send("Доступ к администрации в базе не настроен")
+        return False
+
+    async def _linked_ckey(self, member):
+        player = await self.store.player_by_discord(member.id)
+        return player["ckey"] if player else None
+
     async def _gamedb_ready(self, ctx):
         if self.gamedb.pool:
             return True
@@ -392,6 +457,13 @@ def _roles_block(playtime, limit=12):
     width = max(len(r["job"]) for r in rows)
     lines = [f"{r['job']:<{width}}  {r['minutes'] // 60:>3} ч {r['minutes'] % 60:>2} мин" for r in rows]
     return "```\n" + "\n".join(lines) + "\n```"
+
+
+def _admin_line(admin, ranks):
+    line = f"{admin['ckey']}: {admin['rank']}"
+    if not is_known_rank(admin["rank"], ranks):
+        line += " (такого ранга нет, в игре не загружается)"
+    return line
 
 
 def _ban_line(entry):

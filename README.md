@@ -16,6 +16,7 @@ Read from the environment when the cog loads.
 | `SSCENTRAL_SERVER_TYPE` | same value as `SERVER_TYPE` in the game config |
 | `SSCENTRAL_PORT` | listen port, default `8440` |
 | `SSCENTRAL_DB_HOST`, `SSCENTRAL_DB_PORT`, `SSCENTRAL_DB_NAME`, `SSCENTRAL_DB_USER`, `SSCENTRAL_DB_PASSWORD` | read-only access to the game database for notes, player and alts, optional |
+| `SSCENTRAL_ADMIN_DB_USER`, `SSCENTRAL_ADMIN_DB_PASSWORD` | account on the same game database that may write `admin` and `admin_log` and read `admin_ranks`, for the `admin` commands, optional |
 | `SSCENTRAL_BANS_CHANNEL` | channel that gets an embed for every ban the game reports, off when unset |
 | `SSCENTRAL_BANS_SHOW_ADMIN` | `true` to include the admin's ckey in that embed |
 | `SSCENTRAL_TICKETS_CHANNEL` | channel that gets one embed per ahelp ticket, edited as messages and admin actions come in, off when unset |
@@ -44,6 +45,12 @@ All under `[p]central`, for Red admins. Tier changes are owner only.
 | `player <ckey>` | first and last seen, playtime, note and ban counts |
 | `alts <ckey>` | other ckeys seen from the same IP or computer id, without showing either |
 | `reannounce <id or all>` | post stored bans to the bans channel again |
+| `admin list` | admins from the game database, with ranks the game will not load marked |
+| `admin ranks` | ranks that exist in the game database |
+| `admin set <ckey> <rank>` | give or change a rank, several ranks joined with `+` |
+| `admin remove <ckey>` | take a ckey off the admin list |
+
+The `admin` commands follow the in-game permissions panel: the caller's linked ckey needs a rank with PERMISSIONS and DBRANKS, and can only give or replace ranks its own edit rights cover. Nobody can change their own rank through the bot. Every change goes to `admin_log`. The game picks changes up on the next round or after Reload Admins
 
 ## ss13status
 
